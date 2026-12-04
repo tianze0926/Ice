@@ -456,11 +456,18 @@ extension EventManager {
             return false
         }
 
-        // Infer the menu bar frame from the screen frame.
+        // An auto-hidden menu bar reserves no space in visibleFrame. Use the
+        // revealed status item's bottom edge when it belongs to this display.
+        var menuBarMinY = screen.visibleFrame.maxY
+        if iceIconFrame.midX >= screen.frame.minX && iceIconFrame.midX <= screen.frame.maxX {
+            menuBarMinY = min(menuBarMinY, iceIconFrame.minY)
+        }
+
+        // Infer the menu bar frame from the screen and status item frames.
         return mouseLocation.x >= screen.frame.minX &&
         mouseLocation.x <= screen.frame.maxX &&
         mouseLocation.y <= screen.frame.maxY &&
-        mouseLocation.y >= screen.visibleFrame.maxY
+        mouseLocation.y >= menuBarMinY
     }
 
     /// A Boolean value that indicates whether the mouse pointer is within
@@ -523,6 +530,9 @@ extension EventManager {
             return false
         }
         let panel = appState.menuBarManager.iceBarPanel
+        guard panel.isVisible else {
+            return false
+        }
         // Pad the frame to be more forgiving if the user accidentally
         // moves their mouse outside of the Ice Bar.
         let paddedFrame = panel.frame.insetBy(dx: -10, dy: -10)

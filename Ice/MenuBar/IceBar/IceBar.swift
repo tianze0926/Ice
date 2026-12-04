@@ -22,6 +22,17 @@ final class IceBarPanel: NSPanel {
     /// Storage for internal observers.
     private var cancellables = Set<AnyCancellable>()
 
+    /// The display whose menu bar is kept revealed for this presentation.
+    private var visibilityDisplayID: CGDirectDisplayID?
+
+    /// Identifies the current presentation, including while its caches are loading.
+    private var presentationID = UUID()
+
+    /// Whether the system menu bar can stay revealed while the panel is open.
+    var keepsMenuBarVisible: Bool {
+        visibilityDisplayID != nil
+    }
+
     /// Creates a new Ice Bar panel.
     init() {
         super.init(
@@ -74,30 +85,8 @@ final class IceBarPanel: NSPanel {
             }
             .store(in: &c)
 
-        if let controlItem = appState?.menuBarManager.controlItem(withName: .hidden) {
-            // Use the hidden control item's frame to determine if the menu bar
-            // is hidden. Hide the panel if so.
-            controlItem.$frame
-                .combineLatest(controlItem.$screen)
-                .throttle(for: 0.1, scheduler: DispatchQueue.main, latest: true)
-                .sink { [weak self] (frame, screen) in
-                    guard let self else {
-                        return
-                    }
-
-                    guard let frame, let screen else {
-                        hide()
-                        return
-                    }
-
-                    // Icon is not vertically visible. We can infer that the
-                    // menu bar is hidden.
-                    if frame.maxY > screen.frame.maxY {
-                        hide()
-                    }
-                }
-                .store(in: &c)
-        }
+        // A system menu bar animation must not dismiss the Ice Bar. Its normal
+        // click, hover, timed-rehide and Space-change handlers control dismissal.
 
         cancellables = c
     }
@@ -163,10 +152,24 @@ final class IceBarPanel: NSPanel {
             return
         }
 
+        let requestID = UUID()
+        presentationID = requestID
+        releaseMenuBarVisibility()
+        if appState.menuBarManager.visibilityManager.retainVisibility(for: screen.displayID) {
+            visibilityDisplayID = screen.displayID
+        }
+
         // IMPORTANT: We must set the navigation state and current section
         // before updating the caches.
         appState.navigationState.isIceBarPresented = true
         currentSection = section
+
+        if keepsMenuBarVisible {
+            await appState.menuBarManager.waitForMenuBarToShow(on: screen)
+        }
+        guard presentationID == requestID else {
+            return
+        }
 
         let cacheTask = Task(timeout: .seconds(1)) {
             await appState.itemManager.cacheItemsIfNeeded()
@@ -177,6 +180,10 @@ final class IceBarPanel: NSPanel {
             try await cacheTask.value
         } catch {
             Logger.default.error("Cache update failed when showing IceBarPanel - \(error)")
+        }
+
+        guard presentationID == requestID else {
+            return
         }
 
         contentView = IceBarHostingView(
@@ -211,10 +218,19 @@ final class IceBarPanel: NSPanel {
     }
 
     override func close() {
+        presentationID = UUID()
         super.close()
         contentView = nil
         currentSection = nil
         appState?.navigationState.isIceBarPresented = false
+        releaseMenuBarVisibility()
+    }
+
+    private func releaseMenuBarVisibility() {
+        if let displayID = visibilityDisplayID {
+            appState?.menuBarManager.visibilityManager.releaseVisibility(for: displayID)
+            visibilityDisplayID = nil
+        }
     }
 }
 
@@ -358,7 +374,7 @@ private struct IceBarContentView: View {
                 .foregroundStyle(.link)
             }
             .padding(.horizontal, 10)
-        } else if menuBarManager.isMenuBarHiddenBySystemUserDefaults {
+        } else if menuBarManager.isMenuBarHiddenBySystemUserDefaults && !menuBarManager.iceBarPanel.keepsMenuBarVisible {
             Text("Ice cannot display menu bar items for automatically hidden menu bars")
                 .padding(.horizontal, 10)
         } else if itemManager.itemCache.managedItems.isEmpty {
@@ -379,6 +395,7 @@ private struct IceBarContentView: View {
                             imageCache: imageCache,
                             itemManager: itemManager,
                             menuBarManager: menuBarManager,
+                            screen: screen,
                             item: item,
                             section: section
                         )
@@ -402,38 +419,43 @@ private struct IceBarItemView: View {
     @ObservedObject var itemManager: MenuBarItemManager
     @ObservedObject var menuBarManager: MenuBarManager
 
+    let screen: NSScreen
     let item: MenuBarItem
     let section: MenuBarSection.Name
 
     private var leftClickAction: () -> Void {
-        return { [weak itemManager, weak menuBarManager] in
-            guard let itemManager, let menuBarManager else {
-                return
-            }
-            menuBarManager.section(withName: section)?.hide()
-            Task {
-                try await Task.sleep(for: .milliseconds(25))
-                if Bridging.isWindowOnScreen(item.windowID) {
-                    try await itemManager.click(item: item, with: .left)
-                } else {
-                    await itemManager.temporarilyShow(item: item, clickingWith: .left)
-                }
-            }
-        }
+        clickAction(for: .left)
     }
 
     private var rightClickAction: () -> Void {
+        clickAction(for: .right)
+    }
+
+    private func clickAction(for mouseButton: CGMouseButton) -> () -> Void {
         return { [weak itemManager, weak menuBarManager] in
             guard let itemManager, let menuBarManager else {
                 return
             }
-            menuBarManager.section(withName: section)?.hide()
             Task {
+                let displayID = screen.displayID
+                let retained = menuBarManager.visibilityManager.retainVisibility(for: displayID)
+                defer {
+                    if retained {
+                        menuBarManager.visibilityManager.releaseVisibility(for: displayID)
+                    }
+                }
+
+                // Retain before closing the panel: moving and clicking a hidden
+                // item still requires a revealed system menu bar.
+                menuBarManager.section(withName: section)?.hide()
+                if retained {
+                    await menuBarManager.waitForMenuBarToShow(on: screen)
+                }
                 try await Task.sleep(for: .milliseconds(25))
                 if Bridging.isWindowOnScreen(item.windowID) {
-                    try await itemManager.click(item: item, with: .right)
+                    try await itemManager.click(item: item, with: mouseButton)
                 } else {
-                    await itemManager.temporarilyShow(item: item, clickingWith: .right)
+                    await itemManager.temporarilyShow(item: item, clickingWith: mouseButton)
                 }
             }
         }

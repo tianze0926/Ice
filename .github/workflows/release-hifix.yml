@@ -67,6 +67,14 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
+      - name: Check menu bar visibility lifecycle
+        run: |
+          swiftc \
+            Ice/MenuBar/MenuBarVisibilityManager.swift \
+            Tests/MenuBarVisibilityTests.swift \
+            -o "$RUNNER_TEMP/ice-visibility-tests"
+          "$RUNNER_TEMP/ice-visibility-tests"
+
       - name: Build release
         run: |
           DERIVED_DATA_PATH="$RUNNER_TEMP/IceHiFixDerivedData"
@@ -98,7 +106,7 @@ jobs:
             "$ARCHIVE_PATH.sha256" \
             --verify-tag \
             --title "Ice HiFix $RELEASE_TAG" \
-            --notes "Based on Ice 0.11.13-dev.2. Restores Hi to its saved visible menu bar position after Hi restarts. Includes the ad-hoc XPC and update-prompt compatibility fixes."
+            --notes "Based on Ice 0.11.13-dev.2. Fixes Ice Bar disappearing when macOS automatically hides the menu bar. Keeps the system menu bar revealed while the Ice Bar is open and until an item click finishes, then restores normal auto-hide behavior. Corrects hover hit testing and timed rehiding. Includes eight visibility lifecycle regression checks and the existing Hi position, XPC, and update-prompt compatibility fixes."
 
       - name: Remove temporary keychain
         if: always()

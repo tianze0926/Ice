@@ -253,25 +253,29 @@ final class MenuBarSection {
             else {
                 return event
             }
-            if NSEvent.mouseLocation.y < screen.visibleFrame.maxY {
+            if
+                !appState.eventManager.isMouseInsideMenuBar(appState: appState, screen: screen),
+                !appState.eventManager.isMouseInsideIceBar(appState: appState)
+            {
                 if rehideTimer == nil {
                     rehideTimer = .scheduledTimer(
                         withTimeInterval: appState.settings.general.rehideInterval,
                         repeats: false
                     ) { [weak self] _ in
-                        guard
-                            let self,
-                            let screen = NSScreen.main
-                        else {
-                            return
-                        }
-                        if NSEvent.mouseLocation.y < screen.visibleFrame.maxY {
-                            Task {
-                                await self.hide()
+                        Task { @MainActor [weak self] in
+                            guard
+                                let self,
+                                let screen = NSScreen.main
+                            else {
+                                return
                             }
-                        } else {
-                            Task {
-                                await self.startRehideChecks()
+                            if
+                                !appState.eventManager.isMouseInsideMenuBar(appState: appState, screen: screen),
+                                !appState.eventManager.isMouseInsideIceBar(appState: appState)
+                            {
+                                hide()
+                            } else {
+                                startRehideChecks()
                             }
                         }
                     }

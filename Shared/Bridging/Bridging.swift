@@ -4,6 +4,7 @@
 //
 
 import Cocoa
+import Darwin
 import OSLog
 
 // MARK: - Bridging
@@ -124,6 +125,53 @@ extension Bridging {
         return getActiveDisplayList().first { displayID in
             getDisplayUUID(for: displayID) == uuid
         }
+    }
+}
+
+// MARK: - Menu Bar Visibility
+
+extension Bridging {
+    private typealias GetMenuBarVisibilityOverride = @convention(c) (CGSConnectionID, CGDirectDisplayID) -> Int32
+    private typealias SetMenuBarVisibilityOverride = @convention(c) (CGSConnectionID, CGDirectDisplayID, Bool) -> Int32
+
+    // Resolve these optional SkyLight APIs at runtime so a missing symbol does
+    // not prevent Ice (or the menu bar item service) from launching.
+    private static let menuBarVisibilityFunctions: (
+        get: GetMenuBarVisibilityOverride,
+        set: SetMenuBarVisibilityOverride
+    )? = {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY) else {
+            return nil
+        }
+        guard
+            let get = dlsym(handle, "SLSGetMenuBarVisibilityOverrideOnDisplay"),
+            let set = dlsym(handle, "SLSSetMenuBarVisibilityOverrideOnDisplay")
+        else {
+            dlclose(handle)
+            return nil
+        }
+        return (
+            unsafeBitCast(get, to: GetMenuBarVisibilityOverride.self),
+            unsafeBitCast(set, to: SetMenuBarVisibilityOverride.self)
+        )
+    }()
+
+    /// Returns the display's temporary menu bar visibility override, if supported.
+    static func getMenuBarVisibilityOverride(for displayID: CGDirectDisplayID) -> Bool? {
+        menuBarVisibilityFunctions.map { $0.get(getMainConnection(), displayID) != 0 }
+    }
+
+    /// Temporarily reveals the menu bar, or returns control to the system.
+    @discardableResult
+    static func setMenuBarVisibilityOverride(_ visible: Bool, for displayID: CGDirectDisplayID) -> Bool {
+        guard let functions = menuBarVisibilityFunctions else {
+            return false
+        }
+        let result = functions.set(getMainConnection(), displayID, visible)
+        if result != 0 {
+            logger.error("SLSSetMenuBarVisibilityOverrideOnDisplay failed with error \(result, privacy: .public)")
+        }
+        return result == 0
     }
 }
 

@@ -43,6 +43,9 @@ final class MenuBarManager: ObservableObject {
     /// The panel that contains the Ice Bar interface.
     let iceBarPanel = IceBarPanel()
 
+    /// Keeps the system menu bar revealed during Ice Bar interactions.
+    let visibilityManager = MenuBarVisibilityManager()
+
     /// The panel that contains the menu bar search interface.
     let searchPanel = MenuBarSearchPanel()
 
@@ -78,6 +81,12 @@ final class MenuBarManager: ObservableObject {
     /// Configures the internal observers for the manager.
     private func configureCancellables() {
         var c = Set<AnyCancellable>()
+
+        NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in
+                self?.visibilityManager.restoreAll()
+            }
+            .store(in: &c)
 
         NSApp.publisher(for: \.currentSystemPresentationOptions)
             .receive(on: DispatchQueue.main)
@@ -218,6 +227,25 @@ final class MenuBarManager: ObservableObject {
             .store(in: &c)
 
         cancellables = c
+    }
+
+    /// Waits for the system's menu bar reveal animation before capturing or clicking items.
+    func waitForMenuBarToShow(on screen: NSScreen) async {
+        for _ in 0..<20 {
+            if
+                let frame = controlItem(withName: .hidden)?.frame,
+                frame.maxY <= screen.frame.maxY,
+                frame.minY < screen.frame.maxY,
+                frame.maxY > screen.frame.minY
+            {
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(25))
+            } catch {
+                return
+            }
+        }
     }
 
     /// Updates the ``averageColorInfo`` property with the current average color
